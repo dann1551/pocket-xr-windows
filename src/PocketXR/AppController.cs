@@ -319,6 +319,9 @@ public sealed class AppController : IAppActions, IHandsHost, IDisposable
             depthTimer.Tick += (_, _) =>
             {
                 if (!DisplaysQuiet) return; // another change came: its own timer will ask
+                // Windows can apply the final built-in-panel orientation after the topology-change events above.
+                // Check once the desktop has been quiet, including after turning this PC's screen back on.
+                RestoreOwnOrientation(Displays.List());
                 depthTimer?.Stop();
                 if (quitting || settings == null || !State.LinkOpen || State.Steady || State.Busy) return;
                 if (Store.S.Want3D && settingsState.Stereo != 1)
