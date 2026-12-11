@@ -235,12 +235,12 @@ public static class Displays
             moved++;
         }
         if (moved == 0) return false;
-        // Apply what is given, keep it for next time, and let Windows adjust where it must.
-        const uint SdcApply = 0x80, SdcUseSuppliedDisplayConfig = 0x20, SdcSaveToDatabase = 0x200, SdcAllowChanges = 0x400;
+        // Apply the supplied positions without allowing Windows to alter display modes.
+        const uint SdcApply = 0x80, SdcUseSuppliedDisplayConfig = 0x20, SdcSaveToDatabase = 0x200;
         // Not kept while Pocket XR has this PC's screen off (PcScreen): Windows' remembered setup stays the one with it
         // on, so it comes back by itself whatever happens to Pocket XR.
         uint keep = PcScreen.HeldOff ? 0 : SdcSaveToDatabase;
-        int set = SetDisplayConfig(pathCount, paths, modeCount, modes, SdcApply | SdcUseSuppliedDisplayConfig | keep | SdcAllowChanges);
+        int set = SetDisplayConfig(pathCount, paths, modeCount, modes, SdcApply | SdcUseSuppliedDisplayConfig | keep);
         if (set != 0) Log.P($"displays: Windows would not move the displays: error {set}");
         return set == 0;
     }
