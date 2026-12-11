@@ -333,8 +333,7 @@ public sealed class AppController : IAppActions, IHandsHost, IDisposable
         }
 
         List<DisplayInfo> all = Displays.List();
-        // The panel may not be listed at startup if Windows is showing only the glasses. Learn its identity when it
-        // returns, then correct its orientation before Pocket XR lays out the resulting display topology.
+        // Windows owns the built-in panel's orientation; Pocket XR does not change it.
         
         
         // Every change to the displays, once: a log then shows what Windows did between Pocket XR's own steps.
