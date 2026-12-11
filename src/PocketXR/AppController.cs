@@ -167,6 +167,7 @@ public sealed class AppController : IAppActions, IHandsHost, IDisposable
 
         // Pocket XR stopped last time with this PC's screen off (a crash): put back first.
         PcScreen.RecoverAtStart();
+        RememberOwnOrientation();
         Recompute();
         ScreensChanged();
         timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
@@ -204,6 +205,7 @@ public sealed class AppController : IAppActions, IHandsHost, IDisposable
     /// <summary>Stops Pocket XR and Windows changing the displays back and forth for ever (DisplayChangeGuard).</summary>
     private readonly DisplayChangeGuard changeGuard = new();
     /// <summary>The displays as last logged, so each change to them is logged once.</summary>
+    private (string GdiName, bool Portrait)? ownOrientationAtStart;
     private string lastDisplaysLogged = "";
 
     /// <summary>
@@ -269,6 +271,30 @@ public sealed class AppController : IAppActions, IHandsHost, IDisposable
         Log.P($"this PC's screen: back on ({why}): {after}");
     }
 
+    /// <summary>Remembers the built-in screen orientation before Pocket XR changes the display topology.</summary>
+    private void RememberOwnOrientation()
+    {
+        List<DisplayInfo> all = Displays.List();
+        if (Displays.Own(all) is not DisplayInfo own) return;
+        bool portrait = Displays.IsPortrait(own.GdiName);
+        ownOrientationAtStart = (own.GdiName, portrait);
+        Log.P($"this PC's screen: remembered {(portrait ? "portrait" : "landscape")} orientation for {own.GdiName}");
+    }
+
+    /// <summary>Restores the built-in screen's starting orientation if Windows changes it while Pocket XR rearranges screens.</summary>
+    private bool RestoreOwnOrientation(List<DisplayInfo> all)
+    {
+        if (ownOrientationAtStart is not (string gdiName, bool portrait)
+            || !all.Exists(d => string.Equals(d.GdiName, gdiName, StringComparison.OrdinalIgnoreCase))
+            || Displays.IsPortrait(gdiName) == portrait) return false;
+
+        int result = Displays.SetPortrait(gdiName, portrait);
+        Log.P(result == 0
+            ? $"this PC's screen: restored its starting {(portrait ? "portrait" : "landscape")} orientation after a display change"
+            : $"this PC's screen: could not restore its starting orientation after a display change: {result}");
+        return result == 0;
+    }
+
     private void OnDisplaysChanged(object? sender, EventArgs e)
     {
         Volatile.Write(ref lastDisplayChange, Now);
@@ -328,6 +354,7 @@ public sealed class AppController : IAppActions, IHandsHost, IDisposable
         }
 
         List<DisplayInfo> all = Displays.List();
+        if (RestoreOwnOrientation(all)) all = Displays.List();
         // Every change to the displays, once: a log then shows what Windows did between Pocket XR's own steps.
         string described = Displays.Describe(all);
         if (described != lastDisplaysLogged)
