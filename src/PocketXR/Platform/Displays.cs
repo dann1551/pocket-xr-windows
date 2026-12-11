@@ -275,22 +275,54 @@ public static class Displays
     /// </summary>
     public static int SetPortrait(string gdiName, bool portrait)
     {
-        var dm = new DevMode { dmSize = (ushort)Marshal.SizeOf<DevMode>(), dmDeviceName = "", dmFormName = "" };
-        if (!EnumDisplaySettingsW(gdiName, -1, ref dm)) return -1;
-        uint want = portrait ? 1u : 0u; // DMDO_90, DMDO_DEFAULT
-        bool turnedNow = dm.dmDisplayOrientation is 1 or 3;
-        if (dm.dmDisplayOrientation == want) return 0;
-        if (turnedNow != portrait) (dm.dmPelsWidth, dm.dmPelsHeight) = (dm.dmPelsHeight, dm.dmPelsWidth);
-        dm.dmDisplayOrientation = want;
-        dm.dmFields = 0x80 | 0x80000 | 0x100000; // orientation, width, height
-        return ChangeDisplaySettingsExW(gdiName, ref dm, IntPtr.Zero, 0x1, IntPtr.Zero); // CDS_UPDATEREGISTRY
+        // Use the active DisplayConfig path. EnumDisplaySettings can report a stale orientation for the GPD Pocket 4
+        // even while its active desktop is portrait, so changing DEVMODE here may silently do nothing.
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (GetDisplayConfigBufferSizes(QdcOnlyActivePaths, out uint pathCount, out uint modeCount) != 0) return -1;
+            var paths = new byte[Math.Max(pathCount, 1) * PathSize];
+            var modes = new byte[Math.Max(modeCount, 1) * ModeSize];
+            int read = QueryDisplayConfig(QdcOnlyActivePaths, ref pathCount, paths, ref modeCount, modes, IntPtr.Zero);
+            if (read == 122) continue; // The active set changed between the size query and read.
+            if (read != 0) return read;
+
+            bool found = false, changed = false;
+            for (int i = 0; i < pathCount; i++)
+            {
+                int pathOffset = i * PathSize;
+                long adapter = BitConverter.ToInt64(paths, pathOffset);
+                uint sourceId = BitConverter.ToUInt32(paths, pathOffset + 8);
+                uint sourceMode = BitConverter.ToUInt32(paths, pathOffset + 12);
+                string sourceName = DeviceString(GetSourceName, 84, adapter, sourceId, 20, 32);
+                if (!string.Equals(sourceName, gdiName, StringComparison.OrdinalIgnoreCase) || sourceMode >= modeCount) continue;
+
+                int modeOffset = (int)sourceMode * ModeSize;
+                if (BitConverter.ToUInt32(modes, modeOffset) != ModeInfoSource) continue;
+                uint width = BitConverter.ToUInt32(modes, modeOffset + 16);
+                uint height = BitConverter.ToUInt32(modes, modeOffset + 20);
+                bool sourceIsPortrait = height > width;
+                // A quarter turn is needed exactly when the source mode's shape differs from the requested desktop shape.
+                uint wantedRotation = sourceIsPortrait == portrait ? 1u : 2u; // DISPLAYCONFIG_ROTATION_IDENTITY / ROTATE90
+                int rotationOffset = pathOffset + 40;
+                found = true;
+                if (BitConverter.ToUInt32(paths, rotationOffset) == wantedRotation) continue;
+                BitConverter.TryWriteBytes(paths.AsSpan(rotationOffset, 4), wantedRotation);
+                changed = true;
+            }
+            if (!found) return -2;
+            if (!changed) return 0;
+
+            const uint SdcApply = 0x80, SdcUseSuppliedDisplayConfig = 0x20, SdcSaveToDatabase = 0x200;
+            return SetDisplayConfig(pathCount, paths, modeCount, modes, SdcApply | SdcUseSuppliedDisplayConfig | SdcSaveToDatabase);
+        }
+        return 122;
     }
 
-    /// <summary>Whether [gdiName] is turned a quarter now.</summary>
+    /// <summary>Whether [gdiName]'s active desktop geometry is portrait.</summary>
     public static bool IsPortrait(string gdiName)
     {
-        var dm = new DevMode { dmSize = (ushort)Marshal.SizeOf<DevMode>(), dmDeviceName = "", dmFormName = "" };
-        return EnumDisplaySettingsW(gdiName, -1, ref dm) && dm.dmDisplayOrientation is 1 or 3;
+        DisplayInfo? display = List().Find(d => string.Equals(d.GdiName, gdiName, StringComparison.OrdinalIgnoreCase));
+        return display != null && display.Height > display.Width;
     }
 
     /// <summary>The sizes [gdiName] offers (its driver's list of modes), largest first, without repeats.</summary>
