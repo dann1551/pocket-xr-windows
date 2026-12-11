@@ -271,14 +271,14 @@ public sealed class AppController : IAppActions, IHandsHost, IDisposable
         Log.P($"this PC's screen: back on ({why}): {after}");
     }
 
-    /// <summary>Remembers the built-in screen orientation before Pocket XR changes the display topology.</summary>
+    /// <summary>Uses the GPD Pocket 4's normal landscape orientation as the recovery target.</summary>
     private void RememberOwnOrientation()
     {
         List<DisplayInfo> all = Displays.List();
         if (Displays.Own(all) is not DisplayInfo own) return;
-        bool portrait = Displays.IsPortrait(own.GdiName);
+        bool portrait = false;
         ownOrientationAtStart = (own.GdiName, portrait);
-        Log.P($"this PC's screen: remembered {(portrait ? "portrait" : "landscape")} orientation for {own.GdiName}");
+        Log.P($"this PC's screen: expected landscape orientation for {own.GdiName}");
     }
 
     /// <summary>Restores the built-in screen's starting orientation if Windows changes it while Pocket XR rearranges screens.</summary>
