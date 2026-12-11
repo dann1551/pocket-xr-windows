@@ -28,26 +28,3 @@ jobs:
           path: src/PocketXR/bin/Release/net8.0-windows10.0.19041.0/
           if-no-files-found: error
           retention-days: 7
-name: Pocket XR checks
-
-on:
-  push:
-    branches:
-      - fix/preserve-display-rotation
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
-jobs:
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 8.0.x
-      - name: Run checks
-        run: dotnet run --project src/PocketXR.Checks
-      - name: Build app
-        run: dotnet build src/PocketXR -c Release
