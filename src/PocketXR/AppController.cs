@@ -205,7 +205,7 @@ public sealed class AppController : IAppActions, IHandsHost, IDisposable
     /// <summary>Stops Pocket XR and Windows changing the displays back and forth for ever (DisplayChangeGuard).</summary>
     private readonly DisplayChangeGuard changeGuard = new();
     /// <summary>The displays as last logged, so each change to them is logged once.</summary>
-    private (string GdiName, bool Portrait)? ownOrientationAtStart;
+    private (string GdiName, string Name, string DevicePath, bool Portrait)? ownOrientationAtStart;
     private string lastDisplaysLogged = "";
 
     /// <summary>
@@ -272,26 +272,40 @@ public sealed class AppController : IAppActions, IHandsHost, IDisposable
     }
 
     /// <summary>Uses the GPD Pocket 4's normal landscape orientation as the recovery target.</summary>
-    private void RememberOwnOrientation()
+    private void RememberOwnOrientation(List<DisplayInfo>? all = null)
     {
-        List<DisplayInfo> all = Displays.List();
+        if (ownOrientationAtStart != null) return;
+        all ??= Displays.List();
         if (Displays.Own(all) is not DisplayInfo own) return;
-        bool portrait = false;
-        ownOrientationAtStart = (own.GdiName, portrait);
-        Log.P($"this PC's screen: expected landscape orientation for {own.GdiName}");
+        // GPD Pocket 4's normal orientation is landscape, even if the panel becomes active already turned.
+        ownOrientationAtStart = (own.GdiName, own.Name, own.DevicePath, false);
+        Log.P($"this PC's screen: expected landscape orientation for {own.Name} ({own.GdiName})");
     }
 
-    /// <summary>Restores the built-in screen's starting orientation if Windows changes it while Pocket XR rearranges screens.</summary>
+    /// <summary>Restores the built-in screen's expected orientation if Windows changes it while Pocket XR rearranges screens.</summary>
     private bool RestoreOwnOrientation(List<DisplayInfo> all)
     {
-        if (ownOrientationAtStart is not (string gdiName, bool portrait)
-            || !all.Exists(d => string.Equals(d.GdiName, gdiName, StringComparison.OrdinalIgnoreCase))
-            || Displays.IsPortrait(gdiName) == portrait) return false;
+        if (ownOrientationAtStart is not (string gdiName, string name, string devicePath, bool portrait)) return false;
+
+        // Windows can hide the built-in panel while the glasses are the only active display, then assign it a new
+        // GDI name when it returns. Resolve by monitor identity and keep the current name for the next change.
+        DisplayInfo? own = all.Find(d => devicePath.Length > 0
+            && string.Equals(d.DevicePath, devicePath, StringComparison.OrdinalIgnoreCase));
+        own ??= all.Find(d => name.Length > 0
+            && string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase));
+        own ??= all.Find(d => string.Equals(d.GdiName, gdiName, StringComparison.OrdinalIgnoreCase));
+        if (own == null) return false;
+        if (!string.Equals(own.GdiName, gdiName, StringComparison.OrdinalIgnoreCase))
+        {
+            ownOrientationAtStart = (own.GdiName, name, devicePath, portrait);
+            gdiName = own.GdiName;
+        }
+        if (Displays.IsPortrait(gdiName) == portrait) return false;
 
         int result = Displays.SetPortrait(gdiName, portrait);
         Log.P(result == 0
-            ? $"this PC's screen: restored its starting {(portrait ? "portrait" : "landscape")} orientation after a display change"
-            : $"this PC's screen: could not restore its starting orientation after a display change: {result}");
+            ? $"this PC's screen: restored its expected {(portrait ? "portrait" : "landscape")} orientation after a display change"
+            : $"this PC's screen: could not restore its expected orientation after a display change: {result}");
         return result == 0;
     }
 
@@ -321,7 +335,9 @@ public sealed class AppController : IAppActions, IHandsHost, IDisposable
                 if (!DisplaysQuiet) return; // another change came: its own timer will ask
                 // Windows can apply the final built-in-panel orientation after the topology-change events above.
                 // Check once the desktop has been quiet, including after turning this PC's screen back on.
-                RestoreOwnOrientation(Displays.List());
+                List<DisplayInfo> all = Displays.List();
+                RememberOwnOrientation(all);
+                RestoreOwnOrientation(all);
                 depthTimer?.Stop();
                 if (quitting || settings == null || !State.LinkOpen || State.Steady || State.Busy) return;
                 if (Store.S.Want3D && settingsState.Stereo != 1)
@@ -357,6 +373,9 @@ public sealed class AppController : IAppActions, IHandsHost, IDisposable
         }
 
         List<DisplayInfo> all = Displays.List();
+        // The panel may not be listed at startup if Windows is showing only the glasses. Learn its identity when it
+        // returns, then correct its orientation before Pocket XR lays out the resulting display topology.
+        RememberOwnOrientation(all);
         if (RestoreOwnOrientation(all)) all = Displays.List();
         // Every change to the displays, once: a log then shows what Windows did between Pocket XR's own steps.
         string described = Displays.Describe(all);
